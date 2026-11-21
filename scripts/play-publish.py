@@ -222,6 +222,29 @@ def png_9x16(path):
     return out
 
 
+# ── Текст «Что нового» ─────────────────────────────────────────
+# Play показывает заметки на языке пользователя, а если перевода нет — на языке
+# по умолчанию. Витрина у нас трёхязычная, значит и заметки нужны на трёх языках,
+# иначе две трети магазина читают английский. Лимит Google — 500 символов на язык.
+RELEASE_NOTES = {
+    'en-US': u"""• The purchase screen now closes itself after payment; a purchase can be restored on a new phone.
+• "New target" and "Back to start" are no longer counted as a new ride.
+• One ride, one journal entry — no more duplicates.
+• The app offers its own update: downloaded in the background, never interrupting a ride.
+• Fixed a lost track on the way back and the hardware Back button on the arrival screen.""",
+    'ru-RU': u"""• Экран покупки закрывается сам после оплаты, восстановление работает на новом телефоне.
+• «Новая цель» и «Вернуться к старту» больше не считаются новой поездкой.
+• Одна поездка — одна запись в журнале, дублей больше нет.
+• Приложение само предлагает обновиться: качает в фоне и не мешает ехать.
+• Исправлены потеря трека на обратном пути и выход по системной кнопке «Назад».""",
+    'de-DE': u"""• Der Kaufbildschirm schließt sich nach der Zahlung von selbst; ein Kauf lässt sich auf einem neuen Telefon wiederherstellen.
+• „Neues Ziel“ und „Zurück zum Start“ gelten nicht mehr als neue Fahrt.
+• Eine Fahrt, ein Eintrag im Fahrtenbuch — keine Duplikate mehr.
+• Die App bietet ihr Update selbst an: Download im Hintergrund, ohne die Fahrt zu stören.
+• Behoben: verlorene Strecke auf dem Rückweg und die Zurück-Taste im Ankunftsbildschirm.""",
+}
+
+
 def cmd_status(svc, args):
     edit = svc.edits().insert(body={}, packageName=PACKAGE).execute()["id"]
     for track in ("internal", "alpha", "beta", "production"):
@@ -303,16 +326,31 @@ def cmd_promote(svc, args):
     # «Отправить приложение на проверку» — первую публикацию подтверждает
     # владелец аккаунта. Для последующих обновлений статус completed работает
     # как обычно (раскатка сразу после одобрения).
-    status = "draft" if args.draft else "completed"
+    # --fraction даёт поэтапную раскатку: сборку получает только доля
+    # пользователей, остальные остаются на прежней версии. Нужна всякий раз,
+    # когда в релизе есть изменения, которые не проверяли на живом устройстве:
+    # откатить раскатку — одна команда, откатить установку у всех — никак.
+    if args.fraction is not None:
+        if not 0 < args.fraction < 1:
+            sys.exit("--fraction должна быть строго между 0 и 1 (например 0.2)")
+        release = {"status": "inProgress", "userFraction": args.fraction}
+    else:
+        release = {"status": "draft" if args.draft else "completed"}
+    release["versionCodes"] = [str(args.version_code)]
+    # --notes переопределяет текст разово и только по-английски; без него уезжает
+    # RELEASE_NOTES на всех трёх языках витрины.
+    if args.notes:
+        release["releaseNotes"] = [{"language": "en-US", "text": args.notes}]
+    else:
+        release["releaseNotes"] = [{"language": lang, "text": text}
+                                   for lang, text in RELEASE_NOTES.items()]
+
     edit = svc.edits().insert(body={}, packageName=PACKAGE).execute()["id"]
     svc.edits().tracks().update(
         packageName=PACKAGE, editId=edit, track="production",
-        body={"releases": [{
-            "versionCodes": [str(args.version_code)],
-            "status": status,
-            "releaseNotes": [{"language": "en-US", "text": args.notes}],
-        }]}).execute()
-    print(f"PRODUCTION: versionCode={args.version_code} · status={status}")
+        body={"releases": [release]}).execute()
+    share = f" · доля {args.fraction:.0%}" if args.fraction is not None else ""
+    print(f"PRODUCTION: versionCode={args.version_code} · status={release['status']}{share}")
     finish(svc, edit, args)
 
 
@@ -339,8 +377,11 @@ def main():
     p.add_argument("--commit", action="store_true")
     p = sub.add_parser("promote")
     p.add_argument("--version-code", required=True, type=int)
-    p.add_argument("--notes", default="First public release")
+    p.add_argument("--notes", default=None,
+                   help="разово переопределить «Что нового» (только en-US); по умолчанию берётся RELEASE_NOTES на трёх языках")
     p.add_argument("--draft", action="store_true", help="релиз в статусе draft (обязательно для ещё не опубликованного приложения)")
+    p.add_argument("--fraction", type=float, default=None,
+                   help="поэтапная раскатка: доля пользователей, например 0.2")
     p.add_argument("--commit", action="store_true")
     args = ap.parse_args()
     if args.help_setup or not args.cmd:
