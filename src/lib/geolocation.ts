@@ -55,7 +55,13 @@ let _permPromise: Promise<boolean> | null = null;
 
 function ensureLocationPermission(): Promise<boolean> {
   if (!isNative) return Promise.resolve(true);
-  if (_permPromise) return _permPromise;
+  // Запомненный отказ перепроверяем: геолокацию могли включить в настройках,
+  // а при выдаче разрешения Android процесс не перезапускает. Без этого GPS
+  // на всех экранах оставался мёртвым до перезапуска приложения, а поездка
+  // шла мимо нашего диалога уведомлений.
+  if (_permPromise) {
+    return _permPromise.then(async (ok) => ok || locationGrantedNow().catch(() => false));
+  }
   // inconclusive = диалог так и не дал решения (гонка холодного старта) либо
   // плагин не готов. Такой результат НЕ кешируем — иначе одно неудачное «нет»
   // на первом запуске залипает на весь процесс, и GPS мёртв до перезапуска
@@ -84,6 +90,12 @@ function ensureLocationPermission(): Promise<boolean> {
   })();
   _permPromise.then(() => { if (inconclusive) _permPromise = null; });
   return _permPromise;
+}
+
+async function locationGrantedNow(): Promise<boolean> {
+  const { Geolocation } = await import('@capacitor/geolocation');
+  const perm = await Geolocation.checkPermissions();
+  return perm.location === 'granted' || perm.coarseLocation === 'granted';
 }
 
 /**
@@ -307,6 +319,85 @@ function watchWeb(
 
 let _activeOwner: symbol | null = null;
 
+// ── Точная геолокация для поездки ────────────────────────────────────────
+// Фоновый плагин работает только с ТОЧНОЙ геолокацией: его alias "location" —
+// это COARSE+FINE, и с одной «приблизительной» он отклоняет start()
+// (NOT_AUTHORIZED). Раньше он в этом случае просил точную сам — прямо поверх
+// нашего диалога уведомлений, а два системных запроса сразу Android не
+// показывает: второй гасится, и поездка оставалась без GPS. Теперь точную
+// просим мы, отдельным диалогом и до уведомлений, а плагину запрещаем
+// спрашивать что-либо самому — в любом случае, без запасных веток.
+// off — на устройстве выключена сама геолокация: спрашивать бессмысленно,
+// @capacitor/geolocation в этом случае отклоняет даже checkPermissions.
+type PreciseState = 'granted' | 'denied' | 'unknown' | 'off';
+let _precisePromise: Promise<PreciseState> | null = null;
+
+async function locationServicesOff(): Promise<boolean> {
+  try {
+    const { Geolocation } = await import('@capacitor/geolocation');
+    await Geolocation.checkPermissions();
+    return false;
+  } catch (e) {
+    return isLocationOff(e);
+  }
+}
+
+function isLocationOff(e: unknown): boolean {
+  const err = e as { code?: unknown; message?: unknown } | null;
+  return String(err?.code ?? '') === 'OS-PLUG-GLOC-0007'
+    || /not enabled/i.test(String(err?.message ?? ''));
+}
+
+function ensurePreciseLocation(): Promise<PreciseState> {
+  if (!isNative) return Promise.resolve('granted');
+  if (_precisePromise) return _precisePromise;
+  // Запоминаем только «разрешено» (отзыв разрешения Android и так убивает
+  // процесс). Отказ не запоминаем: окончательный Android возвращает мгновенно
+  // и без диалога, а мягкий — спросим в следующей поездке, больше двух раз
+  // Android сам не даст. Зато увидим, если точную включили в настройках или
+  // снова разрешили спрашивать.
+  let keep = false;
+  const p = (async (): Promise<PreciseState> => {
+    try {
+      const { Geolocation } = await import('@capacitor/geolocation');
+      const before = (await Geolocation.checkPermissions()).location;
+      if (before === 'granted') { keep = true; return 'granted'; }
+      // Тот же alias, что у плагина (COARSE+FINE): если геолокации нет вовсе —
+      // обычный диалог, если есть только приблизительная — на Android 12+
+      // диалог «Изменить на точное местоположение?».
+      const r = await Geolocation.requestPermissions({ permissions: ['location'] });
+      if (r.location === 'granted') { keep = true; return 'granted'; }
+      // Отказ меняет состояние; если оно не изменилось — диалог закрыли без
+      // ответа.
+      return r.location === 'denied' || r.location !== before ? 'denied' : 'unknown';
+    } catch (e) {
+      return isLocationOff(e) ? 'off' : 'unknown';
+    }
+  })();
+  _precisePromise = p;
+  void p.then(() => { if (!keep && _precisePromise === p) _precisePromise = null; });
+  return p;
+}
+
+// ── Защита от гонки start/stop внутри плагина ────────────────────────────
+// Плагин связывает start и stop через future подключения к сервису. Если
+// stop() приходит, пока сервис ещё подключается (первые миллисекунды после
+// start), плагин выполняет их в обратном порядке — сначала stop, потом start
+// (зависимости CompletableFuture снимаются стеком). Сервис остаётся работать
+// без хозяина: GPS и wake lock до смерти процесса, а следующие stop() его уже
+// не видят. Поэтому stop никогда не шлём раньше, чем через STOP_GUARD_MS
+// после последнего start: подключение к своему же сервису — миллисекунды,
+// запас с большим отрывом. Цена — выход из поездки в первые полторы секунды
+// гасит GPS чуть позже.
+const STOP_GUARD_MS = 1500;
+let _lastStartAt = Number.NEGATIVE_INFINITY;   // до первого start паузы нет
+
+// Монотонные часы и потолок: по Date.now() перевод часов назад откладывал
+// остановку GPS на величину сдвига.
+function stopGuardDelay(): number {
+  return Math.min(STOP_GUARD_MS, Math.max(0, _lastStartAt + STOP_GUARD_MS - performance.now()));
+}
+
 function watchNativeBackground(
   onSuccess: GeoSuccessCb,
   onError: GeoErrorCb,
@@ -315,17 +406,42 @@ function watchNativeBackground(
   const myToken = Symbol('gpsWatcher');
   _activeOwner = myToken;
   let cleared = false;
+  const stillMine = () => !cleared && _activeOwner === myToken;
+
+  // Сервис геолокации — foreground service, и с Android 12 поднимать его из
+  // фона нельзя: ForegroundServiceStartNotAllowedException роняет приложение.
+  // Повтор срабатывает и тогда, когда человек ушёл в системные настройки
+  // включать геолокацию, — поэтому и проверяем, и стартуем только на экране.
+  const visible = () => document.visibilityState === 'visible';
+  const whenVisible = () => visible() ? Promise.resolve() : new Promise<void>((resolve) => {
+    const onChange = () => {
+      if (!visible()) return;
+      document.removeEventListener('visibilitychange', onChange);
+      resolve();
+    };
+    document.addEventListener('visibilitychange', onChange);
+  });
 
   const startPlugin = async () => {
     const { BackgroundGeolocation } = await import('@capgo/background-geolocation');
+    const wait = stopGuardDelay();
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    if (!stillMine()) return;
+    // За паузу экран могли погасить. Ждём возвращения ДО stop(): пока ждём,
+    // прежний сервис (если он есть) продолжает писать трек.
+    if (!visible()) { await whenVisible(); if (!stillMine()) return; }
     // На случай если предыдущий watcher не успел остановиться
     try { await BackgroundGeolocation.stop(); } catch { /* ignore */ }
 
-    if (cleared || _activeOwner !== myToken) return;
+    if (!stillMine()) return;
 
+    _lastStartAt = performance.now();
     await BackgroundGeolocation.start(
       {
-        requestPermissions: true,
+        // Плагин сам ничего не спрашивает: его запрос геолокации сталкивался с
+        // нашими диалогами, а запрос уведомлений он шлёт, не дожидаясь ответа,
+        // и сразу поднимает сервис — уведомление терялось.
+        requestPermissions: false,
         stale: false,
         distanceFilter: options.distanceFilter ?? 0,
         backgroundTitle: options.backgroundTitle,
@@ -354,18 +470,58 @@ function watchNativeBackground(
     );
   };
 
-  (async () => {
+  // Пока на устройстве выключена геолокация, раз в несколько секунд тихо
+  // проверяем, не включили ли её (checkPermissions диалогов не показывает).
+  // Раньше такая поездка оставалась без GPS до выхода из неё, даже если
+  // геолокацию включали через секунду.
+  const LOCATION_OFF_RETRY_MS = 3000;
+  let reportedOff = false;
+
+  const scheduleRetry = () => {
+    setTimeout(() => {
+      if (!stillMine()) return;
+      if (!visible()) { scheduleRetry(); return; }
+      void run();
+    }, LOCATION_OFF_RETRY_MS);
+  };
+
+  const run = async () => {
     try {
       // Диалоги — по очереди: два системных запроса сразу Android не
-      // показывает, второй молча получает отказ. Сначала геолокация (без неё
-      // ехать нельзя), потом уведомления.
+      // показывает, второй молча получает отказ. Геолокация, потом точная
+      // геолокация, потом уведомления. Все — наши: плагину спрашивать не даём.
       await ensureLocationPermission();
-      if (cleared || _activeOwner !== myToken) return;
+      if (!stillMine()) return;
+      const precise = await ensurePreciseLocation();
+      if (!stillMine()) return;
+
+      // Закешированное «разрешено» ничего не говорит о том, включена ли
+      // геолокация сейчас, — проверяем дёшево и без диалога.
+      if (precise === 'granted' && await locationServicesOff()) {
+        if (!reportedOff) { reportedOff = true; onError({ code: 2, message: 'location services off' }); }
+        scheduleRetry();
+        return;
+      }
+      if (precise === 'off') {
+        if (!reportedOff) { reportedOff = true; onError({ code: 2, message: 'location services off' }); }
+        scheduleRetry();
+        return;
+      }
+      if (precise !== 'granted') {
+        // Без точной геолокации плагин не стартует (NOT_AUTHORIZED). Отказ
+        // или «нет решения» — поездка честно сообщает, что GPS нет; в
+        // следующей поездке спросим снова.
+        onError({ code: 1, message: `precise location ${precise}` });
+        return;
+      }
 
       // Уведомления спрашиваем, но GPS ответа НЕ ждёт: человек может погасить
       // экран с открытым диалогом, и поездка обязана писаться и так.
       const notif = ensureNotificationPermission();
       const answeredBefore = notificationAnswer() !== null;
+      // Первый старт и так идёт с экрана поездки; после повтора — страхуемся.
+      await whenVisible();
+      if (!stillMine()) return;
       await startPlugin();
 
       // Уведомление сервис ставит один раз, в момент start(). Поставленное до
@@ -375,23 +531,38 @@ function watchNativeBackground(
       // этом прерывается на долю секунды, и это ровно один раз за установку.
       if (answeredBefore) return;
       const r = await notif;
-      if (!r.granted || !r.prompted || cleared || _activeOwner !== myToken) return;
+      if (!r.granted || !r.prompted || !stillMine()) return;
+      await whenVisible();
+      if (!stillMine()) return;
       console.log('[geo] notification permission just granted — restarting the service');
       await startPlugin();
     } catch (e) {
       console.warn('[geo] native start failed:', e);
       onError({ code: 0, message: String(e) });
     }
-  })();
+  };
+  void run();
 
   return {
     clear: () => {
       cleared = true;
       if (_activeOwner === myToken) {
         _activeOwner = null;
-        void import('@capgo/background-geolocation')
-          .then(({ BackgroundGeolocation }) => BackgroundGeolocation.stop())
-          .catch(() => { /* ignore */ });
+        // stop — не раньше защитной паузы после start (см. STOP_GUARD_MS).
+        // Если за это время поднялся новый watcher, он сам сделает stop+start.
+        const stopNow = () => {
+          if (_activeOwner !== null) return;
+          // Пока ждали, мог стартовать и уже закрыться следующий watcher —
+          // тогда пауза отсчитывается заново от его start.
+          const again = stopGuardDelay();
+          if (again) { setTimeout(stopNow, again); return; }
+          void import('@capgo/background-geolocation')
+            .then(({ BackgroundGeolocation }) => BackgroundGeolocation.stop())
+            .catch(() => { /* ignore */ });
+        };
+        const wait = stopGuardDelay();
+        if (wait) setTimeout(stopNow, wait);
+        else stopNow();
       }
     },
   };
