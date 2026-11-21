@@ -4,4 +4,19 @@
     <string name="title_activity_main">Vector</string>
     <string name="package_name">cz.konsalting.vektor</string>
     <string name="custom_url_scheme">cz.konsalting.vektor</string>
+
+    <!--
+      Значок поездки в статус-баре.
+
+      Плагин геолокации читает имя иконки из ЭТОГО ресурса, а без него берёт
+      mipmap/ic_launcher — цветную иконку приложения. Android рисует значки в
+      статус-баре одним цветом по альфа-каналу, поэтому цветная иконка
+      превращалась в белый прямоугольник: понять по нему, что работает именно
+      Vector, было невозможно.
+
+      ic_stat_vector — белый силуэт стрелки-компаса, как и требует Android.
+      Цвет красит плашку уведомления в шторке, на сам значок не влияет.
+    -->
+    <string name="capacitor_background_geolocation_notification_icon">drawable/ic_stat_vector</string>
+    <string name="capacitor_background_geolocation_notification_color">#FF6B1A</string>
 </resources>
