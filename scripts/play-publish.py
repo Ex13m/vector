@@ -227,21 +227,18 @@ def png_9x16(path):
 # по умолчанию. Витрина у нас трёхязычная, значит и заметки нужны на трёх языках,
 # иначе две трети магазина читают английский. Лимит Google — 500 символов на язык.
 RELEASE_NOTES = {
-    'en-US': u"""• The purchase screen now closes itself after payment; a purchase can be restored on a new phone.
-• "New target" and "Back to start" are no longer counted as a new ride.
-• One ride, one journal entry — no more duplicates.
-• The app offers its own update: downloaded in the background, never interrupting a ride.
-• Fixed a lost track on the way back and the hardware Back button on the arrival screen.""",
-    'ru-RU': u"""• Экран покупки закрывается сам после оплаты, восстановление работает на новом телефоне.
-• «Новая цель» и «Вернуться к старту» больше не считаются новой поездкой.
-• Одна поездка — одна запись в журнале, дублей больше нет.
-• Приложение само предлагает обновиться: качает в фоне и не мешает ехать.
-• Исправлены потеря трека на обратном пути и выход по системной кнопке «Назад».""",
-    'de-DE': u"""• Der Kaufbildschirm schließt sich nach der Zahlung von selbst; ein Kauf lässt sich auf einem neuen Telefon wiederherstellen.
-• „Neues Ziel“ und „Zurück zum Start“ gelten nicht mehr als neue Fahrt.
-• Eine Fahrt, ein Eintrag im Fahrtenbuch — keine Duplikate mehr.
-• Die App bietet ihr Update selbst an: Download im Hintergrund, ohne die Fahrt zu stören.
-• Behoben: verlorene Strecke auf dem Rückweg und die Zurück-Taste im Ankunftsbildschirm.""",
+    'en-US': u"""• During a ride Vector shows a notification in the shade: you can see the track is being recorded, and a tap brings you back to the app. On the first ride the app asks once for permission to show it.
+• The "Update ready" strip no longer covers the Start button and can be closed with ×.
+• The status bar shows a compass instead of a white square.
+• Google Play payment errors now appear in the app's language.""",
+    'ru-RU': u"""• Во время поездки в шторке видно уведомление Vector: понятно, что трек пишется, а тап возвращает в приложение. В первой поездке приложение один раз попросит на это разрешение.
+• Полоска «Обновление готово» больше не закрывает кнопку «Старт» и убирается крестиком.
+• В строке состояния — значок компаса вместо белого квадрата.
+• Ошибки оплаты Google Play теперь на языке приложения.""",
+    'de-DE': u"""• Während der Fahrt zeigt Vector eine Benachrichtigung in der Leiste: Du siehst, dass die Strecke aufgezeichnet wird, und ein Tippen bringt dich zurück in die App. Bei der ersten Fahrt fragt die App einmal nach der Erlaubnis dafür.
+• Der Streifen „Update bereit“ verdeckt die Start-Taste nicht mehr und lässt sich mit × schließen.
+• Die Statusleiste zeigt einen Kompass statt eines weißen Quadrats.
+• Zahlungsfehler von Google Play erscheinen jetzt in der Sprache der App.""",
 }
 
 
@@ -312,7 +309,9 @@ def cmd_upload(svc, args):
         body={"releases": [{
             "versionCodes": [str(vc)],
             "status": "completed",
-            "releaseNotes": [{"language": "en-US", "text": args.notes}],
+            "releaseNotes": ([{"language": "en-US", "text": args.notes}] if args.notes
+                             else [{"language": lang, "text": text}
+                                   for lang, text in RELEASE_NOTES.items()]),
         }]}).execute()
     print(f"трек {args.track}: раскатан {vc}")
     finish(svc, edit, args)
@@ -373,7 +372,8 @@ def main():
     p = sub.add_parser("upload")
     p.add_argument("--aab", required=True)
     p.add_argument("--track", default="internal")
-    p.add_argument("--notes", default="i18n fixes")
+    p.add_argument("--notes", default=None,
+                   help="заметки en-US вместо RELEASE_NOTES на трёх языках")
     p.add_argument("--commit", action="store_true")
     p = sub.add_parser("promote")
     p.add_argument("--version-code", required=True, type=int)
