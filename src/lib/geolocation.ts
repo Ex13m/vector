@@ -11,6 +11,7 @@
 // существующий код в экранах.
 
 import { Capacitor } from '@capacitor/core';
+import { ensureNotificationPermission, notificationAnswer } from './notifyPermission';
 
 const isNative = Capacitor.isNativePlatform();
 
@@ -315,43 +316,68 @@ function watchNativeBackground(
   _activeOwner = myToken;
   let cleared = false;
 
+  const startPlugin = async () => {
+    const { BackgroundGeolocation } = await import('@capgo/background-geolocation');
+    // На случай если предыдущий watcher не успел остановиться
+    try { await BackgroundGeolocation.stop(); } catch { /* ignore */ }
+
+    if (cleared || _activeOwner !== myToken) return;
+
+    await BackgroundGeolocation.start(
+      {
+        requestPermissions: true,
+        stale: false,
+        distanceFilter: options.distanceFilter ?? 0,
+        backgroundTitle: options.backgroundTitle,
+        backgroundMessage: options.backgroundMessage,
+      },
+      (location, err) => {
+        if (_activeOwner !== myToken) return; // мы уже не активный — игнор
+        if (err) {
+          onError({ code: 0, message: err.message || String(err) });
+          return;
+        }
+        if (!location) return;
+        onSuccess({
+          coords: {
+            latitude: location.latitude,
+            longitude: location.longitude,
+            accuracy: location.accuracy ?? 0,
+            altitude: location.altitude ?? null,
+            altitudeAccuracy: location.altitudeAccuracy ?? null,
+            heading: location.bearing ?? null,
+            speed: location.speed ?? null,
+          },
+          timestamp: location.time ?? Date.now(),
+        });
+      },
+    );
+  };
+
   (async () => {
     try {
-      const { BackgroundGeolocation } = await import('@capgo/background-geolocation');
-      // На случай если предыдущий watcher не успел остановиться
-      try { await BackgroundGeolocation.stop(); } catch { /* ignore */ }
-
+      // Диалоги — по очереди: два системных запроса сразу Android не
+      // показывает, второй молча получает отказ. Сначала геолокация (без неё
+      // ехать нельзя), потом уведомления.
+      await ensureLocationPermission();
       if (cleared || _activeOwner !== myToken) return;
 
-      await BackgroundGeolocation.start(
-        {
-          requestPermissions: true,
-          stale: false,
-          distanceFilter: options.distanceFilter ?? 0,
-          backgroundTitle: options.backgroundTitle,
-          backgroundMessage: options.backgroundMessage,
-        },
-        (location, err) => {
-          if (_activeOwner !== myToken) return; // мы уже не активный — игнор
-          if (err) {
-            onError({ code: 0, message: err.message || String(err) });
-            return;
-          }
-          if (!location) return;
-          onSuccess({
-            coords: {
-              latitude: location.latitude,
-              longitude: location.longitude,
-              accuracy: location.accuracy ?? 0,
-              altitude: location.altitude ?? null,
-              altitudeAccuracy: location.altitudeAccuracy ?? null,
-              heading: location.bearing ?? null,
-              speed: location.speed ?? null,
-            },
-            timestamp: location.time ?? Date.now(),
-          });
-        },
-      );
+      // Уведомления спрашиваем, но GPS ответа НЕ ждёт: человек может погасить
+      // экран с открытым диалогом, и поездка обязана писаться и так.
+      const notif = ensureNotificationPermission();
+      const answeredBefore = notificationAnswer() !== null;
+      await startPlugin();
+
+      // Уведомление сервис ставит один раз, в момент start(). Поставленное до
+      // «Разрешить» Android выбрасывает и сам не возвращает — в первой поездке
+      // шторка оставалась пустой. Поэтому если разрешение выдали именно в этом
+      // диалоге, перезапускаем сервис: он заново поставит уведомление. GPS при
+      // этом прерывается на долю секунды, и это ровно один раз за установку.
+      if (answeredBefore) return;
+      const r = await notif;
+      if (!r.granted || !r.prompted || cleared || _activeOwner !== myToken) return;
+      console.log('[geo] notification permission just granted — restarting the service');
+      await startPlugin();
     } catch (e) {
       console.warn('[geo] native start failed:', e);
       onError({ code: 0, message: String(e) });

@@ -16,9 +16,8 @@ import com.getcapacitor.annotation.PermissionCallback;
  * Разрешение на уведомления (POST_NOTIFICATIONS, Android 13+).
  *
  * Уведомление поездки — это не украшение: оно единственное, что
- * показывает человеку, что запись трека идёт, пока экран выключен, и
- * единственный способ остановить поездку, не разблокируя телефон.
- * Его рисует foreground-сервис геолокации.
+ * показывает человеку, что запись трека идёт, пока экран выключен, а тап
+ * по нему возвращает в поездку. Его рисует foreground-сервис геолокации.
  *
  * До Android 13 хватало записи в манифесте. С Android 13 разрешение надо
  * просить явно, иначе система молча прячет уведомление: сервис работает,
@@ -48,17 +47,20 @@ public class NotificationPermissionPlugin extends Plugin {
     /**
      * Спросить разрешение, если его ещё нет.
      *
-     * Всегда resolve, никогда reject: вызывающему достаточно granted.
+     * Всегда resolve, никогда reject. Ответ:
+     * - granted — разрешение есть;
+     * - prompted — его выдавали или не выдавали прямо сейчас, в диалоге.
+     *   Вызывающему это важно: уведомление сервиса, поставленное до
+     *   «Разрешить», Android выбросил, и его надо поставить заново;
+     * - undecided — диалог закрылся без ответа (ушли на Home, activity
+     *   пересоздалась). Это не отказ: спросить можно в следующей поездке.
      * На Android 12 и ниже разрешения не существует — отвечаем «есть».
      */
     @PluginMethod
     public void request(PluginCall call) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            call.resolve(new JSObject().put("granted", true));
-            return;
-        }
-        if (getPermissionState(ALIAS) == PermissionState.GRANTED) {
-            call.resolve(new JSObject().put("granted", true));
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                || getPermissionState(ALIAS) == PermissionState.GRANTED) {
+            call.resolve(answer(true, false, false));
             return;
         }
         requestPermissionForAlias(ALIAS, call, "permissionCallback");
@@ -66,7 +68,16 @@ public class NotificationPermissionPlugin extends Plugin {
 
     @PermissionCallback
     private void permissionCallback(PluginCall call) {
-        call.resolve(new JSObject()
-                .put("granted", getPermissionState(ALIAS) == PermissionState.GRANTED));
+        PermissionState st = getPermissionState(ALIAS);
+        // Отказ Capacitor запоминает как PROMPT_WITH_RATIONALE или DENIED.
+        // Голый PROMPT после колбэка значит, что решения не было вовсе.
+        call.resolve(answer(st == PermissionState.GRANTED, true, st == PermissionState.PROMPT));
+    }
+
+    private static JSObject answer(boolean granted, boolean prompted, boolean undecided) {
+        return new JSObject()
+                .put("granted", granted)
+                .put("prompted", prompted)
+                .put("undecided", undecided);
     }
 }
