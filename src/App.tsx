@@ -24,6 +24,7 @@ import Paywall from './components/Paywall';
 import { quotaState, useLater } from './lib/rideQuota';
 import { initBilling, getPrice, buyFullVersion, restorePurchase, onEntitlement, billingAvailable, billingErrorText } from './lib/billing';
 import { watchAppUpdate, applyAppUpdate } from './lib/appUpdate';
+import { ensureNotificationPermission } from './lib/notifyPermission';
 
 const DevBar = import.meta.env.DEV  /* tree-shaken in prod */
   ? lazy(() => import('./components/DevBar'))
@@ -214,6 +215,16 @@ export default function App() {
   // запирает человека в экране прогресса, а тот может стоять на перекрёстке.
   const [updateReady, setUpdateReady] = useState(false);
   useEffect(() => watchAppUpdate(() => setUpdateReady(true)), []);
+
+  // Уведомление поездки — единственный видимый признак записи при выключенном
+  // экране и единственный способ остановить поездку из шторки. На Android 13+
+  // его надо просить явно, записи в манифесте мало. Спрашиваем именно на входе
+  // в поездку: там просьба понятна, а на холодном старте её отклоняют, и
+  // второй раз Android спросить уже не даст.
+  useEffect(() => {
+    if (screen !== 'ride') return;
+    void ensureNotificationPermission();
+  }, [screen]);
 
   /**
    * Запустить поездку из журнала. Цель — старт трека (возврат), и НАСЛЕДУЕМ

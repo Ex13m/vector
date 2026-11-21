@@ -14,6 +14,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BillingPlugin.class);
         // Мягкое обновление приложения из Play, не выходя в маркет.
         registerPlugin(AppUpdatePlugin.class);
+        // POST_NOTIFICATIONS: без него Android 13+ прячет уведомление поездки.
+        registerPlugin(NotificationPermissionPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
