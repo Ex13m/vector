@@ -172,6 +172,31 @@ const T: Record<string, Tr> = {
   'update.ready':   { ru: 'Обновление готово', en: 'Update ready', de: 'Update bereit' },
   'update.restart': { ru: 'Перезапустить',     en: 'Restart',      de: 'Neu starten' },
   'update.apply':     { ru: 'ОБНОВИТЬ',            en: 'UPDATE',           de: 'AKTUALISIEREN' },
+  'update.dismiss':   { ru: 'Скрыть',               en: 'Dismiss',          de: 'Ausblenden' },
+
+  // ── Ошибки покупки ───────────────────────────────────
+  // Нативный плагин отдаёт код, а не фразу: его собственный текст уходит
+  // в лог и остаётся техническим. На экран человеку идёт вот это.
+  'billing.err.unavailable': {
+    ru: 'Google Play недоступен. Проверьте, что Play Маркет установлен и обновлён.',
+    en: 'Google Play is unavailable. Check that the Play Store is installed and up to date.',
+    de: 'Google Play ist nicht verfügbar. Prüfen Sie, ob der Play Store installiert und aktuell ist.',
+  },
+  'billing.err.product': {
+    ru: 'Товар сейчас недоступен в вашей стране. Попробуйте позже.',
+    en: 'The product is not available in your country right now. Please try later.',
+    de: 'Das Produkt ist in Ihrem Land derzeit nicht verfügbar. Bitte später versuchen.',
+  },
+  'billing.err.query': {
+    ru: 'Не удалось проверить покупки. Проверьте соединение.',
+    en: 'Could not check purchases. Check your connection.',
+    de: 'Käufe konnten nicht geprüft werden. Prüfen Sie Ihre Verbindung.',
+  },
+  'billing.err.generic': {
+    ru: 'Не получилось. Попробуйте ещё раз.',
+    en: 'That did not work. Please try again.',
+    de: 'Das hat nicht geklappt. Bitte erneut versuchen.',
+  },
 
   // ── Журнал ────────────────────────────────────────────
   'pick.downloadLog': { ru: 'скачать лог поездки', en: 'download ride log', de: 'Fahrt-Log herunterladen' },

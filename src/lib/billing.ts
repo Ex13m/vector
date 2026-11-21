@@ -53,6 +53,37 @@ const native = () => Capacitor.isNativePlatform();
 export const billingAvailable = (): boolean => native();
 
 /**
+ * Текст ошибки биллинга для экрана.
+ *
+ * Нативная часть отвечает КОДОМ (`BILLING_UNAVAILABLE`, `PRODUCT_UNAVAILABLE`,
+ * `QUERY_FAILED`), а не готовой фразой: её собственное сообщение техническое,
+ * оно идёт в лог. Раньше сюда прилетала строка, захардкоженная в плагине
+ * по-русски, и печаталась человеку как есть — англоязычный и немецкий
+ * покупатель видел кириллицу ровно в момент оплаты.
+ *
+ * Ошибка без кода — это веб-ветка (`paywall.webOnly`), её текст уже переведён,
+ * поэтому отдаём как есть.
+ */
+export function billingErrorText(e: unknown): string {
+  const code =
+    typeof e === 'object' && e !== null && 'code' in e
+      ? String((e as { code?: unknown }).code ?? '')
+      : '';
+  const raw = e instanceof Error ? e.message : String(e);
+  dlog('BILL', `shown to user: ${code || 'no-code'} ${raw}`);
+  switch (code) {
+    case 'BILLING_UNAVAILABLE':
+      return t('billing.err.unavailable');
+    case 'PRODUCT_UNAVAILABLE':
+      return t('billing.err.product');
+    case 'QUERY_FAILED':
+      return t('billing.err.query');
+    default:
+      return code === '' && raw ? raw : t('billing.err.generic');
+  }
+}
+
+/**
  * Подписчики на изменение владения.
  *
  * Play сообщает исход оплаты СОБЫТИЕМ, а не ответом на вызов purchase():

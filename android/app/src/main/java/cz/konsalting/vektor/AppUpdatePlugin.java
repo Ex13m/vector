@@ -142,7 +142,14 @@ public class AppUpdatePlugin extends Plugin {
             call.resolve(new JSObject().put("completed", false));
             return;
         }
-        manager.completeUpdate();
-        call.resolve(new JSObject().put("completed", true));
+        // completeUpdate() возвращает Task, и установка может не начаться:
+        // файл повреждён, не хватает места, Play отозвал обновление. Раньше мы
+        // отвечали «успех» всегда — человек жал «Перезапустить» и не получал
+        // ни перезапуска, ни объяснения, а полоска висела дальше.
+        manager.completeUpdate()
+                .addOnSuccessListener(v -> call.resolve(new JSObject().put("completed", true)))
+                .addOnFailureListener(e -> call.resolve(new JSObject()
+                        .put("completed", false)
+                        .put("reason", String.valueOf(e.getMessage()))));
     }
 }

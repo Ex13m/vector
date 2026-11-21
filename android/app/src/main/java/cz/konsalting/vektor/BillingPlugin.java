@@ -43,6 +43,13 @@ import java.util.List;
  *     (нет сети) прежнее состояние не трогает: велосипедист посреди маршрута
  *     без связи не должен лишиться навигации.
  */
+/*
+ * Тексты в call.reject() — ТЕХНИЧЕСКИЕ и по-английски: они попадают в лог и в
+ * отчёты, а не на экран. Человеку показывается перевод по второму аргументу —
+ * коду ошибки (billing.ts → billingErrorText → словарь i18n). Раньше здесь
+ * лежали русские фразы, и они печатались как есть любому покупателю, включая
+ * англоязычного и немецкого, прямо на экране оплаты.
+ */
 @CapacitorPlugin(name = "Billing")
 public class BillingPlugin extends Plugin implements PurchasesUpdatedListener, BillingClientStateListener {
 
@@ -118,8 +125,8 @@ public class BillingPlugin extends Plugin implements PurchasesUpdatedListener, B
     @PluginMethod
     public void getProduct(PluginCall call) {
         String id = call.getString("productId");
-        if (id == null) { call.reject("productId не задан"); return; }
-        if (!connected) { call.reject("Google Play недоступен"); return; }
+        if (id == null) { call.reject("productId missing", "NO_PRODUCT_ID"); return; }
+        if (!connected) { call.reject("Play billing not connected", "BILLING_UNAVAILABLE"); return; }
 
         QueryProductDetailsParams params = QueryProductDetailsParams.newBuilder()
                 .setProductList(Collections.singletonList(
@@ -131,17 +138,17 @@ public class BillingPlugin extends Plugin implements PurchasesUpdatedListener, B
 
         client.queryProductDetailsAsync(params, (BillingResult res, QueryProductDetailsResult out) -> {
             if (res.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-                call.reject("Play вернул ошибку: " + res.getDebugMessage());
+                call.reject("queryProductDetails: " + res.getDebugMessage(), "PRODUCT_UNAVAILABLE");
                 return;
             }
             List<ProductDetails> list = out.getProductDetailsList();
             if (list == null || list.isEmpty()) {
-                call.reject("Товар " + id + " не найден в Play Console");
+                call.reject("product " + id + " not found in Play Console", "PRODUCT_UNAVAILABLE");
                 return;
             }
             ProductDetails d = list.get(0);
             ProductDetails.OneTimePurchaseOfferDetails offer = d.getOneTimePurchaseOfferDetails();
-            if (offer == null) { call.reject("У товара нет разовой цены"); return; }
+            if (offer == null) { call.reject("product has no one-time offer", "PRODUCT_UNAVAILABLE"); return; }
             call.resolve(new JSObject()
                     .put("productId", d.getProductId())
                     .put("formattedPrice", offer.getFormattedPrice())
@@ -160,10 +167,10 @@ public class BillingPlugin extends Plugin implements PurchasesUpdatedListener, B
     @PluginMethod
     public void purchase(PluginCall call) {
         String id = call.getString("productId");
-        if (id == null) { call.reject("productId не задан"); return; }
-        if (!connected) { call.reject("Google Play недоступен"); return; }
+        if (id == null) { call.reject("productId missing", "NO_PRODUCT_ID"); return; }
+        if (!connected) { call.reject("Play billing not connected", "BILLING_UNAVAILABLE"); return; }
         Activity activity = getActivity();
-        if (activity == null) { call.reject("Нет активности для окна оплаты"); return; }
+        if (activity == null) { call.reject("no activity for the billing flow", "NO_ACTIVITY"); return; }
 
         QueryProductDetailsParams params = QueryProductDetailsParams.newBuilder()
                 .setProductList(Collections.singletonList(
@@ -176,7 +183,7 @@ public class BillingPlugin extends Plugin implements PurchasesUpdatedListener, B
         client.queryProductDetailsAsync(params, (BillingResult res, QueryProductDetailsResult out) -> {
             List<ProductDetails> list = out.getProductDetailsList();
             if (res.getResponseCode() != BillingClient.BillingResponseCode.OK || list == null || list.isEmpty()) {
-                call.reject("Товар недоступен: " + res.getDebugMessage());
+                call.reject("launchBillingFlow: " + res.getDebugMessage(), "PRODUCT_UNAVAILABLE");
                 return;
             }
             BillingFlowParams flow = BillingFlowParams.newBuilder()
@@ -206,13 +213,13 @@ public class BillingPlugin extends Plugin implements PurchasesUpdatedListener, B
 
     @PluginMethod
     public void restore(PluginCall call) {
-        if (!connected) { call.reject("Google Play недоступен"); return; }
+        if (!connected) { call.reject("Play billing not connected", "BILLING_UNAVAILABLE"); return; }
         client.queryPurchasesAsync(
                 QueryPurchasesParams.newBuilder()
                         .setProductType(BillingClient.ProductType.INAPP).build(),
                 (BillingResult res, List<Purchase> purchases) -> {
                     if (res.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-                        call.reject("Не удалось проверить покупки: " + res.getDebugMessage());
+                        call.reject("queryPurchases: " + res.getDebugMessage(), "QUERY_FAILED");
                         return;
                     }
                     Ownership own = applyPurchases(purchases, "query");

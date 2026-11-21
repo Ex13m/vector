@@ -22,7 +22,7 @@ import { setUiLang, t } from './lib/i18n';
 import { startHeading } from './lib/orientation';
 import Paywall from './components/Paywall';
 import { quotaState, useLater } from './lib/rideQuota';
-import { initBilling, getPrice, buyFullVersion, restorePurchase, onEntitlement, billingAvailable } from './lib/billing';
+import { initBilling, getPrice, buyFullVersion, restorePurchase, onEntitlement, billingAvailable, billingErrorText } from './lib/billing';
 import { watchAppUpdate, applyAppUpdate } from './lib/appUpdate';
 
 const DevBar = import.meta.env.DEV  /* tree-shaken in prod */
@@ -505,7 +505,7 @@ export default function App() {
               })
               .catch((e: unknown) => {
                 setPaywallBusy(false);
-                setPaywallError(String(e instanceof Error ? e.message : e));
+                setPaywallError(billingErrorText(e));
               });
           }}
           onRestore={() => {
@@ -519,7 +519,7 @@ export default function App() {
               })
               .catch((e: unknown) => {
                 setPaywallBusy(false);
-                setPaywallError(String(e instanceof Error ? e.message : e));
+                setPaywallError(billingErrorText(e));
               });
           }}
           onLater={quotaState().laterAvailable ? () => { useLater(); resumePendingRide(); } : null}
@@ -539,6 +539,7 @@ export default function App() {
       {updateReady && screen !== 'ride' && (
         <UpdateToast
           onApply={() => void applyAppUpdate()}
+          onDismiss={() => setUpdateReady(false)}
           labelKey="update.ready"
           actionKey="update.restart"
         />

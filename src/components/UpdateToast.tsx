@@ -4,13 +4,25 @@ import { t } from '../lib/i18n';
 /**
  * Полоска «есть обновление». Используется дважды с разным текстом: для веб-части
  * (новый service worker) и для мягкого обновления приложения из Google Play.
+ *
+ * Полоска висит НАД нижней карточкой экрана, а не поверх неё. Нижняя карточка
+ * («Тапните по карте» / «Старт →» на PickScreen, кнопка кэша на CacheScreen)
+ * стоит на `12px + safe-area`, вспомогательные ряды — на 96px и 140px. Пока
+ * полоска сидела на 20px, она накрывала главную кнопку и перехватывала тап:
+ * человек с готовым обновлением не мог начать поездку, не перезапустившись.
+ *
+ * `onDismiss` обязателен везде, где полоску нельзя переждать: без него у неё
+ * нет ни крестика, ни другого выхода, и единственным способом убрать её с
+ * экрана остаётся согласиться на перезапуск.
  */
 export default function UpdateToast({
   onApply,
+  onDismiss,
   labelKey = 'update.available',
   actionKey = 'update.apply',
 }: {
   onApply: () => void;
+  onDismiss?: () => void;
   labelKey?: string;
   actionKey?: string;
 }) {
@@ -20,7 +32,7 @@ export default function UpdateToast({
       style={{
         position: 'fixed',
         left: '50%',
-        bottom: 'calc(20px + env(safe-area-inset-bottom))',
+        bottom: 'calc(200px + env(safe-area-inset-bottom))',
         transform: 'translateX(-50%)',
         zIndex: 9999,
         display: 'flex',
@@ -56,6 +68,24 @@ export default function UpdateToast({
       >
         {t(actionKey)}
       </button>
+      {onDismiss && (
+        <button
+          onClick={onDismiss}
+          aria-label={t('update.dismiss')}
+          style={{
+            border: 'none',
+            background: 'transparent',
+            color: C.inkDim,
+            fontFamily: F_MONO,
+            fontSize: 14,
+            lineHeight: 1,
+            padding: '6px 2px 6px 0',
+            cursor: 'pointer',
+          }}
+        >
+          ×
+        </button>
+      )}
     </div>
   );
 }

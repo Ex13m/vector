@@ -7,7 +7,7 @@ import { getDiagText, clearDiag, diagCount } from '../lib/diag';
 import { exportTextFile } from '../lib/exportFile';
 import { t } from '../lib/i18n';
 import { quotaState } from '../lib/rideQuota';
-import { billingAvailable, getPrice, buyFullVersion, restorePurchase, onEntitlement } from '../lib/billing';
+import { billingAvailable, billingErrorText, getPrice, buyFullVersion, restorePurchase, onEntitlement } from '../lib/billing';
 
 type Props = {
   settings: Settings;
@@ -287,7 +287,7 @@ export default function SettingsSheet({ settings, onChange, onClose }: Props) {
                     .then(() => setBuying(false))
                     .catch((e: unknown) => {
                       setBuying(false);
-                      setBuyError(String(e instanceof Error ? e.message : e));
+                      setBuyError(billingErrorText(e));
                     });
                 }}
                 style={{
@@ -318,7 +318,7 @@ export default function SettingsSheet({ settings, onChange, onClose }: Props) {
                     })
                     .catch((e: unknown) => {
                       setBuying(false);
-                      setBuyError(String(e instanceof Error ? e.message : e));
+                      setBuyError(billingErrorText(e));
                     });
                 }}
                 style={{

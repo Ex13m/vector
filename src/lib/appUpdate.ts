@@ -22,7 +22,7 @@ type UpdateState = { available: boolean; downloaded: boolean; reason?: string };
 interface AppUpdatePluginApi {
   check(): Promise<UpdateState>;
   start(): Promise<{ started: boolean; reason?: string }>;
-  complete(): Promise<{ completed: boolean }>;
+  complete(): Promise<{ completed: boolean; reason?: string }>;
   addListener(
     event: 'updateDownloaded',
     cb: (e: { ready: boolean }) => void,
@@ -83,7 +83,7 @@ export async function applyAppUpdate(): Promise<void> {
   if (!native()) return;
   try {
     const r = await AppUpdate.complete();
-    dlog('UPD', `complete=${r.completed}`);
+    dlog('UPD', `complete=${r.completed}${r.reason ? ' ' + r.reason : ''}`);
   } catch (e) {
     dlog('UPD', `complete failed: ${String(e)}`);
   }
