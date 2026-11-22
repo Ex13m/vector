@@ -39,7 +39,7 @@ import { dlog, getDiagTextSince } from '../lib/diag';
 import { saveTrip, saveTripLog, renameTrip, type Trip, type TrailPoint } from '../lib/storage';
 import { saveRideSession, clearRideSession, seedRidden, type RideSession } from '../lib/rideSession';
 import { startWakeAudio, stopWakeAudio, resumeWakeAudio, setupMediaSession, isWakeAudioPlaying } from '../lib/wakeAudio';
-import { watchPosition as gpsWatch } from '../lib/geolocation';
+import { watchPosition as gpsWatch, openAppSettings, GEO_ERR_NO_PRECISE } from '../lib/geolocation';
 import { t } from '../lib/i18n';
 import { countFinishedRide } from '../lib/rideQuota';
 import { isBatteryExempt, requestBatteryExempt } from '../lib/battery';
@@ -145,6 +145,11 @@ export default function RideScreen({
   // Счётчик пересоздания подписки на компас (после выдачи iOS-разрешения).
   const [headingEpoch, setHeadingEpoch] = useState(0);
   const [gpsLost, setGpsLost] = useState(true);
+  // Нет точной геолокации — GPS в поездке не стартует. Вместо голого
+  // «GPS LOST» объясняем почему и даём кнопку в настройки.
+  // 'coarse' — есть только приблизительная, 'none' — геолокации нет вовсе.
+  const [needPrecise, setNeedPrecise] = useState<false | 'coarse' | 'none'>(false);
+  const [preciseBannerDismissed, setPreciseBannerDismissed] = useState(false);
   const [showQuitModal, setShowQuitModal] = useState(false);
   // batteryExempt: исключено ли приложение из Doze. null = ещё не проверяли.
   // false → показываем баннер с кнопкой (фоновый GPS может замерзать).
@@ -356,6 +361,9 @@ export default function RideScreen({
         const now = Date.now();
         lastGpsAtRef.current = now;
         setGpsLost(false);
+        // Приблизительная позиция приходит с точностью в километры; точный
+        // фикс — значит, точную геолокацию дали, подсказка больше не нужна.
+        if (pos.coords.accuracy <= 200) setNeedPrecise(false);
 
         // ── Accuracy guard (PRE_RIDE / LONG_STOP): в помещении GPS прыгает,
         // accuracy 50–200м. Без фильтра state machine видит ложное «уехал» и
@@ -510,9 +518,15 @@ export default function RideScreen({
           }
         }
       },
-      () => setGpsLost(true),
+      (err) => {
+        setGpsLost(true);
+        if (err.code === GEO_ERR_NO_PRECISE) setNeedPrecise(err.message === 'coarse' ? 'coarse' : 'none');
+      },
       {
         enableHighAccuracy: true,
+        // Точная геолокация есть (или появилась после настроек) — подсказка
+        // больше не нужна, даже если GPS-фикса ещё нет (в помещении).
+        onPreciseOk: () => setNeedPrecise(false),
         // На native платформе показываем persistent notification —
         // foreground service плагина держит процесс живым с выключенным экраном.
         backgroundTitle: 'Vector · navigation',
@@ -1803,7 +1817,66 @@ export default function RideScreen({
       {/* Battery optimization banner (Android Doze). Показывается только если
           приложение НЕ исключено из оптимизации батареи — иначе фоновый
           GPS-сервис замерзает при выключенном экране (в диагностике dt=316s). */}
-      {batteryExempt === false && !batteryBannerDismissed && !batteryRequesting && chromeVisible && (
+      {/* Нет точной геолокации — объясняем, почему GPS нет, и ведём в
+          настройки приложения. Выше оверлея блокировки: кнопка важнее. */}
+      {needPrecise && !preciseBannerDismissed && chromeVisible && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            top: 'calc(70px + env(safe-area-inset-top))',
+            left: 12,
+            right: 12,
+            background: 'rgba(11,13,12,0.96)',
+            border: `1px solid ${C.danger}`,
+            color: C.ink,
+            padding: 14,
+            borderRadius: 12,
+            backdropFilter: 'blur(10px)',
+            boxShadow: '0 4px 18px rgba(0,0,0,0.5)',
+            zIndex: 10,
+            pointerEvents: 'auto',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8, marginBottom: 4 }}>
+            <div style={{ fontFamily: F_DISP, fontSize: 14, fontWeight: 600 }}>
+              {t(needPrecise === 'coarse' ? 'perm.precise.title' : 'perm.location.title')}
+            </div>
+            <button
+              onClick={() => { haptic('light', settings.haptics); setPreciseBannerDismissed(true); }}
+              aria-label={t('perm.hide')}
+              style={{
+                background: 'none', border: 'none', color: C.inkDim,
+                fontSize: 20, lineHeight: 1, padding: '0 2px', cursor: 'pointer',
+              }}
+            >
+              ×
+            </button>
+          </div>
+          <div style={{ fontFamily: F_MONO, fontSize: 11, color: C.inkDim, letterSpacing: '0.04em', marginBottom: 10 }}>
+            {t(needPrecise === 'coarse' ? 'perm.precise.body' : 'perm.location.body')}
+          </div>
+          <button
+            onClick={() => { haptic('light', settings.haptics); void openAppSettings(); }}
+            style={{
+              width: '100%',
+              height: 44,
+              background: C.target,
+              color: '#fff',
+              border: 'none',
+              borderRadius: 10,
+              fontFamily: F_DISP,
+              fontWeight: 700,
+              fontSize: 14,
+            }}
+          >
+            {t('perm.openSettings')}
+          </button>
+        </div>
+      )}
+
+      {batteryExempt === false && !batteryBannerDismissed && !batteryRequesting && chromeVisible
+        && !(needPrecise && !preciseBannerDismissed) && (
         <div
           onClick={(e) => e.stopPropagation()}
           style={{

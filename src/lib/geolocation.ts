@@ -40,9 +40,22 @@ export type GeoWatchOptions = {
    */
   backgroundMessage?: string;
   backgroundTitle?: string;
+  /**
+   * Только нативный фоновый путь: точная геолокация есть (в том числе
+   * появилась после возвращения из настроек). Экран по нему убирает подсказку.
+   */
+  onPreciseOk?: () => void;
   /** Минимальная дистанция между обновлениями в метрах (default 0 — все обновления). */
   distanceFilter?: number;
 };
+
+/**
+ * Код ошибки нативного фонового пути: нет точной геолокации, поэтому GPS в
+ * поездке не стартует. Свой код, а не 1: в вебе code 1 — это браузерный
+ * PERMISSION_DENIED, и подсказка про настройки приложения там не к месту.
+ * message: 'coarse' — есть только приблизительная, 'none' — нет никакой.
+ */
+export const GEO_ERR_NO_PRECISE = 10;
 
 export type WatchHandle = {
   /** Прекратить отслеживание. Безопасно вызывать многократно. */
@@ -332,6 +345,12 @@ let _activeOwner: symbol | null = null;
 type PreciseState = 'granted' | 'denied' | 'unknown' | 'off';
 let _precisePromise: Promise<PreciseState> | null = null;
 
+/** Выдана ли точная геолокация прямо сейчас — без диалогов. */
+async function preciseGrantedNow(): Promise<boolean> {
+  const { Geolocation } = await import('@capacitor/geolocation');
+  return (await Geolocation.checkPermissions()).location === 'granted';
+}
+
 async function locationServicesOff(): Promise<boolean> {
   try {
     const { Geolocation } = await import('@capacitor/geolocation');
@@ -407,6 +426,7 @@ function watchNativeBackground(
   _activeOwner = myToken;
   let cleared = false;
   const stillMine = () => !cleared && _activeOwner === myToken;
+  const cleanups: Array<() => void> = [];
 
   // Сервис геолокации — foreground service, и с Android 12 поднимать его из
   // фона нельзя: ForegroundServiceStartNotAllowedException роняет приложение.
@@ -494,6 +514,7 @@ function watchNativeBackground(
       if (!stillMine()) return;
       const precise = await ensurePreciseLocation();
       if (!stillMine()) return;
+      if (precise === 'granted') options.onPreciseOk?.();
 
       // Закешированное «разрешено» ничего не говорит о том, включена ли
       // геолокация сейчас, — проверяем дёшево и без диалога.
@@ -509,9 +530,25 @@ function watchNativeBackground(
       }
       if (precise !== 'granted') {
         // Без точной геолокации плагин не стартует (NOT_AUTHORIZED). Отказ
-        // или «нет решения» — поездка честно сообщает, что GPS нет; в
-        // следующей поездке спросим снова.
-        onError({ code: 1, message: `precise location ${precise}` });
+        // или «нет решения» — поездка честно сообщает, что GPS нет, а экран
+        // показывает подсказку с кнопкой в настройки: про приблизительную,
+        // если она есть, или про доступ к геолокации вообще.
+        const coarse = await locationGrantedNow().catch(() => false);
+        if (!stillMine()) return;
+        onError({ code: GEO_ERR_NO_PRECISE, message: coarse ? 'coarse' : 'none' });
+        // Человек может включить точную в настройках и вернуться — тогда
+        // поднимаем GPS сами, без выхода из поездки. Только проверка, без
+        // диалогов: второй раз подряд не просим.
+        const onVisible = () => {
+          if (!visible()) return;
+          void preciseGrantedNow().catch(() => false).then((ok) => {
+            if (!ok || !stillMine()) return;
+            document.removeEventListener('visibilitychange', onVisible);
+            void run();
+          });
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        cleanups.push(() => document.removeEventListener('visibilitychange', onVisible));
         return;
       }
 
@@ -546,6 +583,7 @@ function watchNativeBackground(
   return {
     clear: () => {
       cleared = true;
+      for (const c of cleanups.splice(0)) c();
       if (_activeOwner === myToken) {
         _activeOwner = null;
         // stop — не раньше защитной паузы после start (см. STOP_GUARD_MS).
@@ -566,6 +604,20 @@ function watchNativeBackground(
       }
     },
   };
+}
+
+/**
+ * Открыть системные настройки приложения — там человек включает «Точное
+ * местоположение». В вебе — ничего.
+ */
+export async function openAppSettings(): Promise<void> {
+  if (!isNative) return;
+  try {
+    const { BackgroundGeolocation } = await import('@capgo/background-geolocation');
+    await BackgroundGeolocation.openSettings();
+  } catch (e) {
+    console.warn('[geo] openSettings failed:', e);
+  }
 }
 
 /** True когда работаем в нативной обёртке (Android APK). */
