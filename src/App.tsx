@@ -15,7 +15,8 @@ import type { LngLatBox } from './lib/tiles';
 import type { VoiceLang } from './lib/voice';
 import { VOICE_INTERVAL_MAX, VOICE_INTERVAL_STEP, DEFAULT_VOICE_INTERVAL } from './lib/constants';
 import { initWakeAudio, resumeWakeAudio } from './lib/wakeAudio';
-import { loadRideSession, clearRideSession, type RideSession } from './lib/rideSession';
+import { clearRideSession, type RideSession } from './lib/rideSession';
+import { restoreSessionOrSettle } from './lib/rideStartup';
 import { dlog } from './lib/diag';
 import type { TrailPoint, Trip } from './lib/storage';
 import { setUiLang, t } from './lib/i18n';
@@ -95,7 +96,7 @@ export default function App() {
     dlog('APP', `mount lang=${loadSettings().lang} nav=${navigator.language}`);
   }, []);
 
-  // Настройки читаем ПЕРВЫМИ и сразу ставим язык: loadRideSession() ниже может
+  // Настройки читаем ПЕРВЫМИ и сразу ставим язык: restoreSessionOrSettle() ниже может
   // дописать оборванную поездку в журнал, а её имя берётся из словаря — при
   // обратном порядке англичанин получал запись с русским названием.
   const [settings, setSettings] = useState<Settings>(() => loadSettings());
@@ -106,7 +107,10 @@ export default function App() {
   // поездкой. Раньше она читалась один раз за запуск и подставлялась в КАЖДЫЙ
   // следующий монтаж экрана поездки — новая поездка стартовала с треком,
   // временем и фазой предыдущей, минуя PRE_RIDE целиком.
-  const [savedSession, setSavedSession] = useState<RideSession | null>(() => loadRideSession());
+  //
+  // Если восстанавливать нечего, тот же вызов закрывает счёт по прошлой поездке
+  // (доехала, а её не завершили и не продолжили) — до первого «Старт».
+  const [savedSession, setSavedSession] = useState<RideSession | null>(restoreSessionOrSettle);
 
   const [screen, setScreen] = useState<Screen>(savedSession ? 'ride' : 'pick');
   const [target, setTarget] = useState<LatLng | null>(savedSession?.target ?? null);
