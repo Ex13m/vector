@@ -1,6 +1,7 @@
 import { describe, test, expect, beforeEach } from 'vitest';
 import {
   quotaState, countFinishedRide, useLater, setUnlocked, resetQuota,
+  markArrivedRide, clearArrivedRide, settleArrivedRide,
   FREE_RIDES, LATER_BONUS,
 } from './rideQuota';
 
@@ -125,6 +126,82 @@ describe('защита от двойного счёта по id поездки',
     localStorage.setItem('vector.quota.countedIds', 'не json');
     countFinishedRide('trip-9');
     expect(quotaState().ridesDone).toBe(1);
+  });
+});
+
+describe('отметка прибытия и досчёт при запуске', () => {
+  test('закрыли приложение по прибытии — следующий запуск списывает поездку', () => {
+    markArrivedRide('trip-1');
+    expect(quotaState().ridesDone).toBe(0); // само прибытие ничего не списывает
+    expect(settleArrivedRide()).toBe(true);
+    expect(quotaState().ridesDone).toBe(1);
+  });
+
+  test('повторный запуск ту же поездку второй раз не списывает', () => {
+    markArrivedRide('trip-1');
+    settleArrivedRide();
+    expect(settleArrivedRide()).toBe(false);
+    expect(quotaState().ridesDone).toBe(1);
+  });
+
+  test('«Завершить» после прибытия — одна поездка, запуску досчитывать нечего', () => {
+    markArrivedRide('trip-1');
+    countFinishedRide('trip-1');
+    clearArrivedRide();
+    expect(settleArrivedRide()).toBe(false);
+    expect(quotaState().ridesDone).toBe(1);
+  });
+
+  test('завершили при купленной версии, покупку вернули — задним числом не списывается', () => {
+    markArrivedRide('trip-1');
+    setUnlocked(true);
+    countFinishedRide('trip-1'); // «Завершить»: после покупки счётчик заморожен
+    clearArrivedRide();
+    setUnlocked(false); // возврат средств
+    expect(settleArrivedRide()).toBe(false);
+    expect(quotaState().ridesDone).toBe(0);
+  });
+
+  test('«Новая цель» после прибытия снимает отметку — продолжение не списывается', () => {
+    markArrivedRide('trip-1');
+    clearArrivedRide();
+    expect(settleArrivedRide()).toBe(false);
+    expect(quotaState().ridesDone).toBe(0);
+  });
+
+  test('последняя бесплатная: прибытие ворот не закрывает, досчёт при запуске — закрывает', () => {
+    ride(FREE_RIDES - 1);
+    markArrivedRide('trip-last');
+    expect(quotaState().canRide).toBe(true); // сама отметка лимит не трогает
+    settleArrivedRide();
+    expect(quotaState().canRide).toBe(false); // досчитали — следующая поездка уже за лимитом
+  });
+
+  test('уже посчитанную поездку запуск не списывает второй раз', () => {
+    countFinishedRide('trip-1');
+    markArrivedRide('trip-1'); // возобновили из журнала и снова доехали
+    expect(settleArrivedRide()).toBe(false);
+    expect(quotaState().ridesDone).toBe(1);
+  });
+
+  test('после покупки запуск ничего не списывает, а отметка снимается', () => {
+    markArrivedRide('trip-1');
+    setUnlocked(true);
+    expect(settleArrivedRide()).toBe(false);
+    setUnlocked(false);
+    expect(settleArrivedRide()).toBe(false);
+    expect(quotaState().ridesDone).toBe(0);
+  });
+
+  test('без отметки запуск ничего не делает', () => {
+    expect(settleArrivedRide()).toBe(false);
+    expect(quotaState().ridesDone).toBe(0);
+  });
+
+  test('сброс счётчиков снимает и отметку', () => {
+    markArrivedRide('trip-1');
+    resetQuota();
+    expect(settleArrivedRide()).toBe(false);
   });
 });
 

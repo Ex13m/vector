@@ -41,7 +41,7 @@ import { saveRideSession, clearRideSession, seedRidden, type RideSession } from 
 import { startWakeAudio, stopWakeAudio, resumeWakeAudio, setupMediaSession, isWakeAudioPlaying } from '../lib/wakeAudio';
 import { watchPosition as gpsWatch, openAppSettings, GEO_ERR_NO_PRECISE } from '../lib/geolocation';
 import { t } from '../lib/i18n';
-import { countFinishedRide } from '../lib/rideQuota';
+import { countFinishedRide, markArrivedRide, clearArrivedRide } from '../lib/rideQuota';
 import { isBatteryExempt, requestBatteryExempt } from '../lib/battery';
 import { haptic, chimeOnTarget } from '../lib/feedback';
 import type { Settings } from '../App';
@@ -1280,11 +1280,21 @@ export default function RideScreen({
     if (arrivedSavedRef.current) return;
     arrivedSavedRef.current = true;
     persistTrip();
+    // Прибытие стирает сессию и само кладёт трек в журнал. Кто на этом экране
+    // просто закрывал приложение, получал запись мимо счётчика и экран покупки
+    // не видел никогда. Списывать прямо здесь нельзя: «Новая цель» продолжает
+    // ту же поездку, и на последней бесплатной ворота лимита встали бы посреди
+    // дороги. Поэтому только отметка: её снимают «Завершить» (он и списывает)
+    // и продолжение, а если приложение закрыли прямо тут — поездку досчитает
+    // следующий запуск (restoreSessionOrSettle).
+    if (savedTripIdRef.current) markArrivedRide(savedTripIdRef.current);
   }, [arrived, persistTrip]);
 
   /**
-   * Единственное место, где поездка действительно закончена: «Новая цель» и
-   * «Вернуться» продолжают ту же и сюда не идут.
+   * Единственное место на этом экране, где поездка заканчивается: «Новая цель»
+   * и «Вернуться» продолжают ту же и сюда не идут. Мимо него поездку закрывает
+   * только запуск приложения (restoreSessionOrSettle): оборванную он архивирует,
+   * а доехавшую, но не завершённую и не продолженную — списывает.
    *
    * Вызывается и кнопкой «Завершить», и системной кнопкой «Назад» на экране
    * прибытия — раньше «Назад» сохраняла поездку мимо счётчика, и так можно
@@ -1299,6 +1309,7 @@ export default function RideScreen({
     // Счёт по id записи: возобновление из журнала и повторное завершение той же
     // поездки не съедают вторую поездку.
     if (savedTripIdRef.current) countFinishedRide(savedTripIdRef.current);
+    clearArrivedRide(); // посчитана здесь — следующему запуску досчитывать нечего
     clearRideSession(); // поездка завершена — резюм не предлагать
     if (!arrivedRef.current) setArrived(true);
     haptic('light', settings.haptics);
@@ -2265,6 +2276,7 @@ export default function RideScreen({
             setShowQuitModal(false);
             haptic('medium', settings.haptics);
             persistTrip(); // гарантируем сохранение + id, чтобы продолжение дописало в ТУ ЖЕ запись
+            clearArrivedRide(); // поездка продолжается — отметку прибытия снять
             const tr = trailRef.current;
             const wp = me ? [...contWaypoints, me] : contWaypoints;
             onContinuePick(tr, ridden, time, speedMaxRef.current, wp, savedTripIdRef.current, tripNameRef.current);
@@ -2275,6 +2287,7 @@ export default function RideScreen({
                   setShowQuitModal(false);
                   haptic('medium', settings.haptics);
                   persistTrip();
+                  clearArrivedRide(); // поездка продолжается — отметку прибытия снять
                   const tr = trailRef.current;
                   const wp = me ? [...contWaypoints, me] : contWaypoints;
                   onContinueHome(tr, ridden, time, speedMaxRef.current, wp, savedTripIdRef.current, tripNameRef.current);
